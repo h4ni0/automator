@@ -1,0 +1,16 @@
+/target
+**/*.rs.bk
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
+*.prompt.md
+.env
+.env.*
+!.env.example
+/logs/
+/benchmarks/
+.DS_Store

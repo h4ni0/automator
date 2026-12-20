@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/automator-core",
+    "crates/automator-gui",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shellexpand = "3"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+which = "7"
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }

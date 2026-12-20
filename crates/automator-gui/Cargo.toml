@@ -1,0 +1,13 @@
+[package]
+name = "automator-gui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+automator-core = { path = "../automator-core" }
+chrono.workspace = true
+rune = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7e4730f0559b16639bad57ebc3eb5d2bf8b58217", features = ["markdown"] }
+serde_json.workspace = true
+tokio.workspace = true
