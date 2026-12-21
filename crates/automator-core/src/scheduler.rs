@@ -1,21 +1,25 @@
 use crate::{
+    adapters,
     db::Database,
     models::{Run, RunStatus, SchedulerEvent},
-    paths, runner,
+    paths, pricing, runner,
 };
 use anyhow::{Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
-    path::PathBuf,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime},
 };
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
 struct ActiveJob {
-    model_id: String,
     cancel_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -23,6 +27,7 @@ struct ActiveJob {
 pub struct Scheduler {
     db: Database,
     active: Arc<Mutex<HashMap<String, ActiveJob>>>,
+    shutting_down: Arc<AtomicBool>,
     events: broadcast::Sender<SchedulerEvent>,
 }
 
@@ -32,8 +37,75 @@ impl Scheduler {
         Self {
             db,
             active: Arc::new(Mutex::new(HashMap::new())),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             events,
         }
+    }
+
+    /// Marks any stale `running` runs as `interrupted` and attempts to recover
+    /// their native session IDs and partial metrics from on-disk tool storage.
+    pub fn recover_interrupted_runs(&self) -> Result<usize> {
+        let count = self.db.recover_interrupted_runs()?;
+        if let Ok(runs) = self.db.list_runs() {
+            for run in runs {
+                if run.status.needs_attention()
+                    && run.native_session_id.is_none()
+                    && !run.project_dir.is_empty()
+                {
+                    let _ = self.discover_and_save_session(&run);
+                }
+            }
+        }
+        Ok(count)
+    }
+
+    fn discover_and_save_session(&self, run: &Run) -> Option<String> {
+        if run.project_dir.is_empty() {
+            return None;
+        }
+        let project_dir = Path::new(&run.project_dir);
+        let log_path = Path::new(&run.log_path);
+        let model = self.db.get_model(&run.model_id).ok().flatten();
+        let session_title = model
+            .as_ref()
+            .map(|m| format!("{}:{}", run.test_slug_resolved, m.slug))
+            .unwrap_or_else(|| run.test_slug_resolved.clone());
+        let since = run
+            .started_at
+            .as_deref()
+            .or(Some(run.created_at.as_str()))
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| SystemTime::from(dt.with_timezone(&Utc)))
+            .and_then(|t| t.checked_sub(Duration::from_secs(5)))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+
+        let mut metrics = adapters::discover_metrics(
+            run.tool,
+            project_dir,
+            log_path,
+            &session_title,
+            since,
+            run.native_session_id.as_deref(),
+        );
+        let sid = metrics.session_id.clone()?;
+
+        if let Some(m) = model.as_ref() {
+            let cached_pricing = self
+                .db
+                .lookup_pricing(&m.provider, &m.model_id)
+                .ok()
+                .flatten();
+            pricing::apply_pricing(
+                &mut metrics,
+                m.manual_pricing.as_ref(),
+                cached_pricing.as_ref(),
+            );
+        }
+        let reopen_cmd = adapters::native_reopen_command(run.tool, project_dir, Some(&sid));
+        let _ = self
+            .db
+            .backfill_run_metrics(&run.id, &metrics, Some(&reopen_cmd));
+        Some(sid)
     }
 
     pub fn db(&self) -> &Database {
@@ -100,10 +172,11 @@ impl Scheduler {
         Ok(created)
     }
 
-    /// Dispatches eligible queued runs while enforcing:
-    /// - global `max_concurrency`
-    /// - max 1 concurrent run per model
+    /// Dispatches eligible queued runs up to the global `max_concurrency` cap.
     pub fn dispatch(&self) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         let Ok(settings) = self.db.get_settings() else {
             return;
         };
@@ -119,25 +192,21 @@ impl Scheduler {
         let mut to_spawn = Vec::new();
         {
             let mut active = self.active.lock().unwrap();
-            let mut busy_models: HashSet<String> =
-                active.values().map(|j| j.model_id.clone()).collect();
 
             for run in queued {
                 if active.len() >= max_conc {
                     break;
                 }
-                if busy_models.contains(&run.model_id) {
+                if active.contains_key(&run.id) {
                     continue;
                 }
                 let (cancel_tx, cancel_rx) = oneshot::channel();
                 active.insert(
                     run.id.clone(),
                     ActiveJob {
-                        model_id: run.model_id.clone(),
                         cancel_tx: Some(cancel_tx),
                     },
                 );
-                busy_models.insert(run.model_id.clone());
                 to_spawn.push((run, cancel_rx));
             }
         }
@@ -192,7 +261,7 @@ impl Scheduler {
             .and_then(|eid| self.db.get_environment(eid).ok().flatten());
 
         let (resolved_slug, project_dir) =
-            match paths::next_benchmark_dir(&root, &model.slug, &test.slug) {
+            match paths::reserve_benchmark_dir(&root, &model.slug, &test.slug) {
                 Ok(v) => v,
                 Err(e) => {
                     self.finish_and_release(
@@ -260,6 +329,20 @@ impl Scheduler {
         }
     }
 
+    /// Stops all active runs without dispatching further queued runs, and waits up to
+    /// `timeout` for child processes to terminate and persist their session IDs.
+    pub async fn shutdown(&self, timeout: Duration) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.stop_all();
+        let deadline = tokio::time::Instant::now() + timeout;
+        while tokio::time::Instant::now() < deadline {
+            if self.active.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
     /// Continues a stopped/failed/interrupted run in its existing project directory.
     pub fn continue_run(&self, run_id: &str) -> Result<()> {
         let run = self
@@ -272,6 +355,8 @@ impl Scheduler {
         let session_id = run
             .native_session_id
             .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.discover_and_save_session(&run))
             .with_context(|| "لا يوجد معرّف جلسة محفوظ لهذا التشغيل — جرّب إعادة المحاولة")?;
 
         let settings = self.db.get_settings()?;
@@ -279,17 +364,16 @@ impl Scheduler {
 
         let cancel_rx = {
             let mut active = self.active.lock().unwrap();
+            if active.contains_key(&run.id) {
+                anyhow::bail!("هذا الاختبار قيد التشغيل حالياً");
+            }
             if active.len() >= max_conc {
                 anyhow::bail!("تم بلوغ الحد الأقصى للتشغيل المتزامن");
-            }
-            if active.values().any(|j| j.model_id == run.model_id) {
-                anyhow::bail!("هذا النموذج يعمل على اختبار آخر حالياً");
             }
             let (cancel_tx, cancel_rx) = oneshot::channel();
             active.insert(
                 run.id.clone(),
                 ActiveJob {
-                    model_id: run.model_id.clone(),
                     cancel_tx: Some(cancel_tx),
                 },
             );
@@ -476,5 +560,96 @@ mod tests {
         let o2 = db.next_queue_order(true).unwrap();
         assert!(o2 < o1);
         assert!(!m.id.is_empty() && !t1.id.is_empty() && !t2.id.is_empty());
+    }
+
+    #[test]
+    fn recover_interrupted_runs_backfills_session_id_from_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project_dir = tmp.path().join("proj");
+        fs::create_dir_all(&project_dir).unwrap();
+        let log_path = tmp.path().join("run.log");
+        fs::write(
+            &log_path,
+            r#"{"event":"step_update","step_update":{"conversation_id":"conv-recovered-123","step_index":1,"state":"DONE","usage":{"input_tokens":100,"output_tokens":50}}}"#,
+        )
+        .unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let m = db
+            .upsert_model(Model {
+                id: String::new(),
+                slug: "g1".into(),
+                display_name: "Gemini".into(),
+                tool: Tool::Agy,
+                provider: "google".into(),
+                model_id: "gemini".into(),
+                args: BTreeMap::new(),
+                manual_pricing: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .unwrap();
+        let t = db
+            .upsert_test(TestSpec {
+                id: String::new(),
+                slug: "t1".into(),
+                display_name: "T1".into(),
+                environment_id: None,
+                prompt: "hi".into(),
+                pre_steps: vec![],
+                post_steps: vec![],
+                sort_order: 0,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .unwrap();
+        let now = Utc::now().to_rfc3339();
+        db.insert_run(&Run {
+            id: "run-crash".into(),
+            test_id: t.id,
+            test_display_name: t.display_name,
+            model_id: m.id,
+            model_display_name: m.display_name,
+            tool: Tool::Agy,
+            test_slug_resolved: "t1".into(),
+            project_dir: project_dir.display().to_string(),
+            log_path: log_path.display().to_string(),
+            status: RunStatus::Running,
+            queue_order: 0,
+            created_at: now.clone(),
+            started_at: Some(now),
+            finished_at: None,
+            duration_seconds: None,
+            error: None,
+            native_session_id: None,
+            native_reopen_cmd: None,
+            tool_version: None,
+            input_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            output_tokens: None,
+            reasoning_tokens: None,
+            total_tokens: None,
+            cost_usd: None,
+        })
+        .unwrap();
+
+        let sched = Scheduler::new(db.clone());
+        assert_eq!(sched.recover_interrupted_runs().unwrap(), 1);
+        let recovered = db.get_run("run-crash").unwrap().unwrap();
+        assert_eq!(recovered.status, RunStatus::Interrupted);
+        assert_eq!(
+            recovered.native_session_id.as_deref(),
+            Some("conv-recovered-123")
+        );
+        assert!(
+            recovered
+                .native_reopen_cmd
+                .as_deref()
+                .unwrap_or("")
+                .contains("conv-recovered-123")
+        );
+        assert_eq!(recovered.input_tokens, Some(100));
+        assert_eq!(recovered.output_tokens, Some(50));
     }
 }

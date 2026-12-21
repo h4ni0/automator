@@ -725,6 +725,45 @@ impl Database {
         Ok(())
     }
 
+    pub fn backfill_run_metrics(
+        &self,
+        id: &str,
+        metrics: &RunMetrics,
+        reopen_cmd: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            r#"
+            UPDATE runs
+            SET native_session_id = COALESCE(?2, native_session_id),
+                native_reopen_cmd = COALESCE(?3, native_reopen_cmd),
+                tool_version = COALESCE(?4, tool_version),
+                input_tokens = COALESCE(?5, input_tokens),
+                cache_read_tokens = COALESCE(?6, cache_read_tokens),
+                cache_write_tokens = COALESCE(?7, cache_write_tokens),
+                output_tokens = COALESCE(?8, output_tokens),
+                reasoning_tokens = COALESCE(?9, reasoning_tokens),
+                total_tokens = COALESCE(?10, total_tokens),
+                cost_usd = COALESCE(?11, cost_usd)
+            WHERE id = ?1
+            "#,
+            params![
+                id,
+                metrics.session_id,
+                reopen_cmd,
+                metrics.tool_version,
+                metrics.input_tokens.map(|v| v as i64),
+                metrics.cache_read_tokens.map(|v| v as i64),
+                metrics.cache_write_tokens.map(|v| v as i64),
+                metrics.output_tokens.map(|v| v as i64),
+                metrics.reasoning_tokens.map(|v| v as i64),
+                metrics.total_tokens.map(|v| v as i64),
+                metrics.cost_usd,
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_run(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM runs WHERE id = ?1", params![id])?;

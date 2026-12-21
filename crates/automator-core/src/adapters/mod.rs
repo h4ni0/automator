@@ -71,6 +71,25 @@ pub fn native_reopen_command(tool: Tool, project_dir: &Path, session_id: Option<
     }
 }
 
+pub fn discover_metrics(
+    tool: Tool,
+    project_dir: &Path,
+    log_path: &Path,
+    session_title: &str,
+    since: SystemTime,
+    existing_session_id: Option<&str>,
+) -> RunMetrics {
+    match tool {
+        Tool::Opencode => {
+            opencode::parse_metrics(project_dir, session_title, since, existing_session_id)
+        }
+        Tool::Claude => claude::parse_metrics(project_dir, since, existing_session_id),
+        Tool::Codex => codex::parse_metrics(project_dir, Some(since), existing_session_id),
+        Tool::Pi => pi::parse_metrics(project_dir, session_title, since),
+        Tool::Agy => agy::parse_metrics(log_path, existing_session_id),
+    }
+}
+
 pub async fn collect_metrics(
     tool: Tool,
     project_dir: &Path,
@@ -83,15 +102,14 @@ pub async fn collect_metrics(
         .checked_sub(started.elapsed())
         .unwrap_or(SystemTime::UNIX_EPOCH);
 
-    let mut metrics = match tool {
-        Tool::Opencode => {
-            opencode::parse_metrics(project_dir, session_title, since, existing_session_id)
-        }
-        Tool::Claude => claude::parse_metrics(project_dir, since, existing_session_id),
-        Tool::Codex => codex::parse_metrics(project_dir, Some(since), existing_session_id),
-        Tool::Pi => pi::parse_metrics(project_dir, session_title, since),
-        Tool::Agy => agy::parse_metrics(log_path, existing_session_id),
-    };
+    let mut metrics = discover_metrics(
+        tool,
+        project_dir,
+        log_path,
+        session_title,
+        since,
+        existing_session_id,
+    );
 
     if metrics.tool_version.is_none() {
         metrics.tool_version = installed_version(tool).await;

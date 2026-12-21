@@ -19,7 +19,7 @@ A standalone native desktop app to automate and compare coding-agent model bench
 - Direct in-app `tokio` child processes only — don't overengineer (no daemons, IPC, tmux, or herdr).
 - Single SQLite DB (`~/.local/share/automator/automator.db`); keep logs/prompts outside `project_dir`.
 - Model-first layout: `<root>/<model-slug>/<test-slug>[-vN]` — never suffix the model folder.
-- Max 1 concurrent test per model + global concurrency cap.
+- Global concurrency cap (multiple tests for the same model may run concurrently).
 - `models.dev` pricing sync is manual only (never automatic).
 - Prefer Bun for JS/Next.js templates.
 

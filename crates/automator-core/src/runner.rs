@@ -436,6 +436,7 @@ async fn spawn_and_stream(
     cancel_rx: &mut oneshot::Receiver<()>,
     events: &broadcast::Sender<SchedulerEvent>,
 ) -> Result<ProcessExit> {
+    cmd.kill_on_drop(true);
     let mut child = cmd.spawn()?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

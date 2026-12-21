@@ -14,12 +14,15 @@ use state::AppState;
 use std::sync::Arc;
 
 fn main() -> anyhow::Result<()> {
+    let is_snap = std::env::args().any(|a| a == "--snap" || a == "--scene");
     let db_path = paths::default_db_path()?;
     let db = Database::open(&db_path)?;
-    let _ = db.recover_interrupted_runs();
 
     let rt = Arc::new(tokio::runtime::Runtime::new()?);
     let scheduler = Scheduler::new(db.clone());
+    if !is_snap {
+        let _ = scheduler.recover_interrupted_runs();
+    }
 
     let mut spec = AppSpec::new("Automator", (1280.0, 800.0), || unreachable!(), views::root_view);
     spec.on_key = Some(views::handle_global_key);
@@ -101,6 +104,8 @@ fn main() -> anyhow::Result<()> {
 
     let init_handle = handle.clone();
     let ready_handle = handle.clone();
+    let ready_sched = scheduler.clone();
+    let ready_rt = rt.clone();
     let init_db = db.clone();
     let init_sched = scheduler.clone();
     let init_rt = rt.clone();
@@ -111,10 +116,14 @@ fn main() -> anyhow::Result<()> {
                 tx.set_font_families(theme::FONT_SANS, theme::FONT_MONO);
                 tx.instant();
             });
+            if !is_snap {
+                let _guard = ready_rt.enter();
+                ready_sched.dispatch();
+            }
         })
         .run();
 
-    scheduler.stop_all();
+    rt.block_on(scheduler.shutdown(std::time::Duration::from_secs(2)));
     Ok(())
 }
 

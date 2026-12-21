@@ -100,6 +100,39 @@ pub fn next_benchmark_dir(
     unreachable!()
 }
 
+/// Atomically creates and returns the next available model-first benchmark directory.
+/// Safe to call concurrently for the same `(model_slug, test_slug)`.
+pub fn reserve_benchmark_dir(
+    root: &Path,
+    model_slug: &str,
+    test_slug: &str,
+) -> Result<(String, PathBuf)> {
+    let model_clean = slugify(model_slug);
+    let test_clean = slugify(test_slug);
+    if !is_safe_component(&model_clean) || !is_safe_component(&test_clean) {
+        anyhow::bail!("unsafe path component: model={model_clean}, test={test_clean}");
+    }
+    let model_dir = root.join(&model_clean);
+    fs::create_dir_all(&model_dir)?;
+
+    let first = model_dir.join(&test_clean);
+    match fs::create_dir(&first) {
+        Ok(()) => return Ok((test_clean, first)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    for n in 2.. {
+        let resolved_slug = format!("{test_clean}-v{n}");
+        let candidate = model_dir.join(&resolved_slug);
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok((resolved_slug, candidate)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    unreachable!()
+}
+
 pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -126,6 +159,36 @@ mod tests {
         let (slug3, dir3) = next_benchmark_dir(root, "Opus 5.5", "web-arabic").unwrap();
         assert_eq!(slug3, "web-arabic-v3");
         assert_eq!(dir3, root.join("opus-5.5").join("web-arabic-v3"));
+    }
+
+    #[test]
+    fn reserve_benchmark_dir_allocates_unique_dirs_concurrently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let r = root.clone();
+                std::thread::spawn(move || {
+                    reserve_benchmark_dir(&r, "Opus 5.6", "web-design-5").unwrap()
+                })
+            })
+            .collect();
+
+        let mut slugs: Vec<String> = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().0)
+            .collect();
+        slugs.sort();
+        assert_eq!(
+            slugs,
+            vec![
+                "web-design-5",
+                "web-design-5-v2",
+                "web-design-5-v3",
+                "web-design-5-v4",
+            ]
+        );
     }
 
     #[test]

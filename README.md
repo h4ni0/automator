@@ -6,7 +6,7 @@ A standalone native Arabic RTL desktop application for automating and comparing 
 
 - **Native Arabic RTL Dashboard:** 3-column layout (`الاختبارات` | `جارٍ العمل عليها` + `التالي` | `انتهت` + `تحتاج متابعة`) with `itf Qomra Arabic` typography, `#febc58` primary accent, and native GPU zoom (`Ctrl + +` / `Ctrl + -` / `Ctrl + 0`).
 - **5 Coding-Agent Adapters:** `opencode`, `claude`, `codex`, `pi`, and `agy` (Antigravity CLI), using each tool's existing local authentication.
-- **Controlled Concurrency & Queueing:** Global max concurrency cap + max 1 concurrent test per model, immediate run (`▶`), FIFO queueing (`↑`), clean stop (`||`), session resume (`متابعة`), and crash recovery (`انقطع`).
+- **Controlled Concurrency & Queueing:** Global max concurrency cap, immediate run (`▶`), FIFO queueing (`↑`), clean stop (`||`), session resume (`متابعة`), and crash recovery (`انقطع`).
 - **Model-First Benchmark Layout:** Each model gets one unsuffixed folder (`<root>/<model-slug>/<test-slug>[-v2, -v3...]`) with an automatic `git` baseline commit before agent execution.
 - **Templates & Environment Variables:** Reusable setup environments (`البيئات`) with shell steps and custom `KEY=VALUE` environment variables injected across setup, agent execution, and post-steps.
 - **Rich Run Inspection (`معلومات الاختبار`):** Token breakdown, duration, USD cost (manual override → locally cached `models.dev` rates → tool-reported cost), ANSI-cleaned & `stream-json` decoded Markdown logs, and one-click `kitty` / native session launchers.
