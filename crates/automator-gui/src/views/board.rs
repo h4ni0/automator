@@ -77,7 +77,6 @@ fn tests_column(s: &AppState) -> El {
         for (idx, t) in s.tests.iter().enumerate() {
             let tid_edit = t.id.clone();
             let tid_play = t.id.clone();
-            let tid_queue = t.id.clone();
             let is_selected = idx == s.selected_test_idx;
             let row_el = row()
                 .key(format!("test-row-{}", t.id))
@@ -107,31 +106,15 @@ fn tests_column(s: &AppState) -> El {
                         .shrink(),
                 )
                 .child(
-                    row()
-                        .gap(4.0)
-                        .center_y()
-                        .child(
-                            icon_btn(
-                                format!("test-play-{}", t.id),
-                                &theme::ICON_PLAY,
-                                theme::brand(),
-                                theme::brand_soft(),
-                                theme::surface_hover(),
-                                28.0,
-                            )
-                            .on_press(move |s: &mut AppState| s.run_test(&tid_play, true)),
-                        )
-                        .child(
-                            icon_btn(
-                                format!("test-queue-{}", t.id),
-                                &theme::ICON_QUEUE_UP,
-                                theme::text_muted(),
-                                theme::surface_2(),
-                                theme::surface_hover(),
-                                28.0,
-                            )
-                            .on_press(move |s: &mut AppState| s.run_test(&tid_queue, false)),
-                        ),
+                    icon_btn(
+                        format!("test-play-{}", t.id),
+                        &theme::ICON_PLAY,
+                        theme::brand(),
+                        theme::brand_soft(),
+                        theme::surface_hover(),
+                        28.0,
+                    )
+                    .on_press(move |s: &mut AppState| s.run_test(&tid_play)),
                 );
             list = list.child(row_el);
         }

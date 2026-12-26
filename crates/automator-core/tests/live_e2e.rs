@@ -94,7 +94,7 @@ async fn live_claude_opus_full_lifecycle() {
     let sched = Scheduler::new(db.clone());
 
     // 1. First live run + verify model-first path, git baseline, file output, session_id & metrics
-    let ids = sched.enqueue_test(&test.id, &[model.id.clone()], true).unwrap();
+    let ids = sched.enqueue_test(&test.id, &[model.id.clone()]).unwrap();
     let r1 = wait_for_terminal(&db, &ids[0], 180).await;
     println!("Claude run 1: status={:?} dur={:?}s session={:?} in={:?} out={:?} cache_r={:?} cost={:?} err={:?}",
         r1.status, r1.duration_seconds, r1.native_session_id, r1.input_tokens, r1.output_tokens, r1.cache_read_tokens, r1.cost_usd, r1.error);
@@ -108,7 +108,7 @@ async fn live_claude_opus_full_lifecycle() {
     assert!(r1.cost_usd.unwrap_or(0.0) > 0.0, "expected computed USD cost");
 
     // 2. Second run verifies test-id auto-suffixing without touching model folder
-    let ids2 = sched.enqueue_test(&test.id, &[model.id.clone()], true).unwrap();
+    let ids2 = sched.enqueue_test(&test.id, &[model.id.clone()]).unwrap();
     let r2 = wait_for_terminal(&db, &ids2[0], 180).await;
     println!("Claude run 2: status={:?} dir={}", r2.status, r2.project_dir);
     assert_eq!(r2.status, RunStatus::Done, "run 2 failed: {:?}", r2.error);

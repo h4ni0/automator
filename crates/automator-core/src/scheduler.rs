@@ -116,15 +116,9 @@ impl Scheduler {
         self.events.subscribe()
     }
 
-    /// Enqueues `(test, model)` runs for each selected model.
-    /// `run_now = true` (`▶`) places them at the front of the queue and dispatches immediately;
-    /// `run_now = false` (`↑`) appends them to the back of `التالي`.
-    pub fn enqueue_test(
-        &self,
-        test_id: &str,
-        model_ids: &[String],
-        run_now: bool,
-    ) -> Result<Vec<String>> {
+    /// Enqueues `(test, model)` runs at the back of `التالي` (strict FIFO) and dispatches
+    /// immediately if concurrency slots are available.
+    pub fn enqueue_test(&self, test_id: &str, model_ids: &[String]) -> Result<Vec<String>> {
         let test = self
             .db
             .get_test(test_id)?
@@ -135,7 +129,7 @@ impl Scheduler {
                 continue;
             };
             let run_id = format!("run-{}", Uuid::new_v4());
-            let queue_order = self.db.next_queue_order(run_now)?;
+            let queue_order = self.db.next_queue_order()?;
             let run = Run {
                 id: run_id.clone(),
                 test_id: test.id.clone(),
@@ -446,7 +440,7 @@ impl Scheduler {
             .db
             .get_run(run_id)?
             .with_context(|| format!("run not found: {run_id}"))?;
-        self.enqueue_test(&run.test_id, &[run.model_id], true)
+        self.enqueue_test(&run.test_id, &[run.model_id])
     }
 
     pub fn remove_queued(&self, run_id: &str) -> Result<()> {
@@ -510,7 +504,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn enqueue_respects_front_and_back_queue_order() {
+    fn queued_runs_preserve_strict_fifo_order() {
         let db = Database::open_in_memory().unwrap();
         let m = db
             .upsert_model(Model {
@@ -555,11 +549,41 @@ mod tests {
             })
             .unwrap();
 
-        // Insert directly as queued to test ordering without spawning real tools
-        let o1 = db.next_queue_order(false).unwrap();
-        let o2 = db.next_queue_order(true).unwrap();
-        assert!(o2 < o1);
-        assert!(!m.id.is_empty() && !t1.id.is_empty() && !t2.id.is_empty());
+        for (rid, test) in [("r1", &t1), ("r2", &t2), ("r3", &t1)] {
+            let queue_order = db.next_queue_order().unwrap();
+            db.insert_run(&Run {
+                id: rid.into(),
+                test_id: test.id.clone(),
+                test_display_name: test.display_name.clone(),
+                model_id: m.id.clone(),
+                model_display_name: m.display_name.clone(),
+                tool: m.tool,
+                test_slug_resolved: test.slug.clone(),
+                project_dir: String::new(),
+                log_path: String::new(),
+                status: RunStatus::Queued,
+                queue_order,
+                created_at: Utc::now().to_rfc3339(),
+                started_at: None,
+                finished_at: None,
+                duration_seconds: None,
+                error: None,
+                native_session_id: None,
+                native_reopen_cmd: None,
+                tool_version: None,
+                input_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                output_tokens: None,
+                reasoning_tokens: None,
+                total_tokens: None,
+                cost_usd: None,
+            })
+            .unwrap();
+        }
+
+        let listed: Vec<String> = db.list_runs().unwrap().into_iter().map(|r| r.id).collect();
+        assert_eq!(listed, vec!["r1", "r2", "r3"]);
     }
 
     #[test]

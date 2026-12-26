@@ -531,23 +531,14 @@ impl Database {
 
     // ---------- Runs ----------
 
-    pub fn next_queue_order(&self, front: bool) -> Result<i64> {
+    pub fn next_queue_order(&self) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
-        if front {
-            let min: Option<i64> = conn.query_row(
-                "SELECT MIN(queue_order) FROM runs WHERE status = 'queued'",
-                [],
-                |row| row.get(0),
-            )?;
-            Ok(min.map(|m| m - 1).unwrap_or(0))
-        } else {
-            let max: Option<i64> = conn.query_row(
-                "SELECT MAX(queue_order) FROM runs WHERE status = 'queued'",
-                [],
-                |row| row.get(0),
-            )?;
-            Ok(max.map(|m| m + 1).unwrap_or(1))
-        }
+        let max: Option<i64> = conn.query_row(
+            "SELECT MAX(queue_order) FROM runs WHERE status = 'queued'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(max.map(|m| m + 1).unwrap_or(1))
     }
 
     pub fn insert_run(&self, run: &Run) -> Result<()> {
@@ -621,6 +612,7 @@ impl Database {
                     ELSE 2
                 END ASC,
                 CASE WHEN status = 'queued' THEN queue_order ELSE 0 END ASC,
+                CASE WHEN status = 'queued' THEN created_at ELSE '' END ASC,
                 COALESCE(finished_at, started_at, created_at) DESC
             "#,
         )?;

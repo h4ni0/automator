@@ -375,7 +375,7 @@ impl AppState {
         self.model_picker_open = false;
     }
 
-    pub fn run_test(&mut self, test_id: &str, run_now: bool) {
+    pub fn run_test(&mut self, test_id: &str) {
         let active: Vec<String> = self
             .settings
             .active_model_ids
@@ -387,11 +387,12 @@ impl AppState {
             self.set_toast("اختر نموذجاً واحداً على الأقل من الشريط العلوي");
             return;
         }
+        let has_slot = self.running_runs().len() < self.settings.max_concurrency.max(1);
         let _guard = self.rt.enter();
-        match self.scheduler.enqueue_test(test_id, &active, run_now) {
+        match self.scheduler.enqueue_test(test_id, &active) {
             Ok(ids) => {
                 self.reload_all();
-                let verb = if run_now {
+                let verb = if has_slot {
                     "بدأ تشغيل"
                 } else {
                     "أُضيف إلى التالي"
@@ -591,7 +592,14 @@ impl AppState {
             self.settings.terminal_cmd = term.to_string();
         }
         match self.db.save_settings(&self.settings) {
-            Ok(()) => self.set_toast("تم حفظ الإعدادات"),
+            Ok(()) => {
+                {
+                    let _guard = self.rt.enter();
+                    self.scheduler.dispatch();
+                }
+                self.reload_all();
+                self.set_toast("تم حفظ الإعدادات");
+            }
             Err(e) => self.set_toast(format!("تعذّر الحفظ: {e}")),
         }
     }
